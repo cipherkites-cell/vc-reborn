@@ -1,0 +1,73 @@
+name: build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Fetch vcpkg (baseline from vcpkg.json)
+        shell: pwsh
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/microsoft/vcpkg.git vcpkg
+          Push-Location vcpkg
+          git checkout 9bdf622306cc71f2e605154578976af66c59af43
+          Pop-Location
+          "VCPKG_ROOT=$((Get-Location).Path)\vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Fetch CommonLibSSE-NG
+        shell: pwsh
+        run: |
+          git clone https://github.com/CharmedBaryon/CommonLibSSE-NG.git clib
+          Push-Location clib
+          git checkout b93280e832f263dbef44e44cbe2936622a02f91a
+          Pop-Location
+          "CommonLibSSEPath_NG_New=$((Get-Location).Path)\clib" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          cmake --preset release -DCompiledPluginsPath="$((Get-Location).Path)\compiled" 2>&1 | Tee-Object -FilePath configure.txt
+
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake --build build/release --config Release 2>&1 | Tee-Object -FilePath build.txt
+
+      - name: Collect logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: |
+            configure.txt
+            build.txt
+            build/release/**/*.log
+
+      - name: Package DLL
+        shell: pwsh
+        run: |
+          $dll = Get-ChildItem -Path compiled, build -Recurse -Filter ValhallaCombat.dll | Select-Object -First 1
+          if (-not $dll) { Write-Error "ValhallaCombat.dll not found"; exit 1 }
+          New-Item -ItemType Directory -Force -Path out/SKSE/Plugins | Out-Null
+          Copy-Item $dll.FullName out/SKSE/Plugins/ValhallaCombat.dll
+          Compress-Archive -Path out/* -DestinationPath ValhallaCombat-exec-fix.zip -Force
+          Get-ChildItem out -Recurse | Select-Object FullName
+
+      - name: Upload DLL
+        uses: actions/upload-artifact@v4
+        with:
+          name: ValhallaCombat-exec-fix
+          path: ValhallaCombat-exec-fix.zip
