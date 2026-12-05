@@ -9,6 +9,44 @@
 #include <memory>
 #include <thread>
 
+// 一次按键请求是否仍在进行 / 是否已经成功播出处决动画
+static std::atomic<bool> g_executionRequested{ false };
+static std::atomic<bool> g_executionStarted{ false };
+
+void executionHandler::requestPcExecution()
+{
+	if (!settings::bStunToggle) {
+		return;
+	}
+	auto pc = RE::PlayerCharacter::GetSingleton();
+	if (!pc || pc->IsDead()) {
+		return;
+	}
+	// 一次按键 = 一个约 0.4 秒的意图窗口：当帧先试，之后每帧重新判定并重试，
+	// 直到真的播出处决动画。成功即停，避免连按触发第二次。
+	if (g_executionRequested.exchange(true)) {
+		return;
+	}
+	g_executionStarted.store(false);
+
+	std::thread([]() {
+		for (int i = 0; i < 12 && !g_executionStarted.load(); ++i) {
+			if (auto* task = SKSE::GetTaskInterface()) {
+				task->AddTask([]() {
+					if (g_executionStarted.load()) {
+						return;
+					}
+					if (auto* handler = executionHandler::GetSingleton()) {
+						handler->tryPcExecution();
+					}
+				});
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(33));
+		}
+		g_executionRequested.store(false);
+	}).detach();
+}
+
 void executionHandler::tryPcExecution()
 {
 	auto pc = RE::PlayerCharacter::GetSingleton();
@@ -27,7 +65,7 @@ void executionHandler::tryPcExecution()
 		}
 
 		// Prevent the player from executing targets unless they meet the condition
-		if (!stunHandler::GetSingleton()->isEligibleForExecution(actor)) {
+		if (!stunHandler::GetSingleton()->isEligibleForKeyExecution(actor)) {
 			continue;
 		}
 
@@ -67,7 +105,7 @@ bool executionHandler::attemptExecute(RE::Actor* a_executor, RE::Actor* a_victim
 		a_executor->IsInKillMove() || a_victim->IsInKillMove() ||
 		a_executor->IsOnMount() || a_victim->IsOnMount() ||
 		a_victim->IsEssential() || !Utils::Actor::canExecute(a_executor) ||
-		!stunHandler::GetSingleton()->isEligibleForExecution(a_victim)) {
+		!stunHandler::GetSingleton()->isEligibleForKeyExecution(a_victim)) {
 		return false;
 	}
 
@@ -98,7 +136,7 @@ bool executionHandler::attemptExecute(RE::Actor* a_executor, RE::Actor* a_victim
 			const char* rawName = victimRace->GetName();
 			std::string raceName = (rawName && strlen(rawName) > 0) ? rawName : "Unnamed Race";
 
-			matchDetail = fmt::format("{} [0x{:08X}]", raceName, victimRace->GetFormID());
+			matchDetail = std::format("{} [0x{:08X}]", raceName, victimRace->GetFormID());
 		}
 	}
 
@@ -269,37 +307,25 @@ void executionHandler::queueExecutionIdle(RE::Actor* a_executor, RE::Actor* a_vi
 	auto victimHandle = a_victim->GetHandle();
 	auto idleFormID = a_executionIdle->GetFormID();
 
-	// A single attempt fails silently whenever either actor is mid-reaction, which
-	// is why the execution key used to need several presses. Attempt immediately,
-	// then keep retrying once per frame (~33 ms) for up to ~230 ms until it plays.
-	auto played = std::make_shared<std::atomic<bool>>(false);
-	std::thread([executorHandle, victimHandle, idleFormID, played]() {
-		for (int attempt = 0; attempt < 8 && !played->load(); ++attempt) {
-			if (attempt > 0) {
-				std::this_thread::sleep_for(std::chrono::milliseconds(33));
-			}
-			auto* task = SKSE::GetTaskInterface();
-			if (!task) {
-				continue;
-			}
-			task->AddTask([executorHandle, victimHandle, idleFormID, played]() {
-				auto executor = executorHandle.get().get();
-				auto victim = victimHandle.get().get();
-				auto* idle = RE::TESForm::LookupByID<RE::TESIdleForm>(idleFormID);
-				if (!executor || !victim || !idle) {
-					return;
-				}
-				if (Utils::Actor::isStaggering(victim)) {
-					return;  // let the hit/stagger reaction finish, then fire
-				}
-				if (playExecutionIdle(executor, victim, idle)) {
-					played->store(true);
-				} else if (settings::bAdvancedLogging) {
-					logger::warn("Failed to play execution idle [{:X}]", idleFormID);
-				}
-			});
+	auto* task = SKSE::GetTaskInterface();
+	if (!task)
+		return;
+
+	task->AddTask([executorHandle, victimHandle, idleFormID]() {
+		auto executor = executorHandle.get().get();
+		auto victim = victimHandle.get().get();
+		auto* idle = RE::TESForm::LookupByID<RE::TESIdleForm>(idleFormID);
+
+		if (!executor || !victim || !idle) {
+			return;
 		}
-	}).detach();
+
+		if (playExecutionIdle(executor, victim, idle)) {
+			g_executionStarted.store(true);
+		} else if (settings::bAdvancedLogging) {
+			logger::warn("Failed to play execution idle [{:X}]", idleFormID);
+		}
+	});
 }
 
 void executionHandler::executeHumanoid(RE::Actor* a_executor, RE::Actor* a_victim, RE::WEAPON_TYPE a_weaponType) {

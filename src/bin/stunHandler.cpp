@@ -483,3 +483,26 @@ void stunHandler::reset() {
 		}
 	}
 }
+bool stunHandler::isEligibleForKeyExecution(RE::Actor* a_actor) {
+	if (!a_actor) {
+		return false;
+	}
+	// 玩家 / 队友开关照旧生效
+	if (a_actor->IsPlayerRef()) {
+		if (!settings::bPlayerStunToggle || !settings::bPlayerExecutionToggle) {
+			return false;
+		}
+	}
+	if (a_actor->IsPlayerTeammate()) {
+		if (!settings::bFriendlyStunToggle) {
+			return false;
+		}
+	}
+	// 免疫关键字照旧生效
+	if (data::executionImmunityKeyword && a_actor->HasKeyword(data::executionImmunityKeyword)) {
+		return false;
+	}
+	// 唯一区别：不看 bExecutionLimit / fExecutionHealthThreshold
+	// 按键是明确的处决意图，stun 打空就该能出，不该再被 30% 血量拦一次
+	return true;
+}
