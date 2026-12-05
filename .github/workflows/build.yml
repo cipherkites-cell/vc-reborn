@@ -5,6 +5,11 @@ on:
   push:
     branches: [main, master]
 
+env:
+  CLIB_REPO: https://github.com/alandtse/CommonLibVR.git
+  CLIB_COMMIT: 92a4f91b5c8f9303114bbd464967bc1e2b2525a8
+  VCPKG_COMMIT: 00c5775211f45cd08b37fce0484b4cb940e422ab
+
 jobs:
   build:
     runs-on: windows-2022
@@ -18,33 +23,63 @@ jobs:
         with:
           arch: x64
 
-      - name: Fetch vcpkg (baseline from vcpkg.json)
+      - name: Adapt source to CommonLibSSE-NG 17
+        shell: pwsh
+        run: |
+          # REX::EnumSet 在新版 commonlib-shared 里已改名为 REX::TEnumSet（参数形状完全相同）
+          Get-ChildItem -Path src -Recurse -Include *.h,*.cpp | ForEach-Object {
+            $c = Get-Content $_.FullName -Raw
+            if ($c -match 'REX::EnumSet<') {
+              ($c -replace 'REX::EnumSet<', 'REX::TEnumSet<') | Set-Content $_.FullName -Encoding utf8 -NoNewline
+            }
+          }
+          # 新版 CLIB 需要的 vcpkg 基线（directxtk / spdlog 等版本要求）
+          @'
+          {
+            "name": "valhallacombat",
+            "version": "1.0.2",
+            "builtin-baseline": "00c5775211f45cd08b37fce0484b4cb940e422ab",
+            "dependencies": [
+              "directxmath",
+              "directxtk",
+              { "name": "spdlog", "default-features": false, "features": ["wchar"] },
+              "fast-cpp-csv-parser",
+              "rsm-binary-io",
+              "simpleini",
+              "xbyak",
+              "rapidcsv"
+            ]
+          }
+          '@ | Set-Content vcpkg.json -Encoding utf8
+          Get-ChildItem -Path src -Recurse -Include *.h,*.cpp | Select-String -Pattern 'REX::TEnumSet<' | Select-Object -First 3
+
+      - name: Fetch vcpkg
         shell: pwsh
         run: |
           git clone --filter=blob:none --no-checkout https://github.com/microsoft/vcpkg.git vcpkg
-          Push-Location vcpkg
-          git checkout 9bdf622306cc71f2e605154578976af66c59af43
-          Pop-Location
+          git -C vcpkg checkout $env:VCPKG_COMMIT
+          & "$((Get-Location).Path)\vcpkg\bootstrap-vcpkg.bat" -disableMetrics
           "VCPKG_ROOT=$((Get-Location).Path)\vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Fetch CommonLibSSE-NG
         shell: pwsh
         run: |
-          git clone https://github.com/CharmedBaryon/CommonLibSSE-NG.git clib
-          Push-Location clib
-          git checkout b93280e832f263dbef44e44cbe2936622a02f91a
-          Pop-Location
+          git clone --filter=blob:none --no-checkout --recurse-submodules $env:CLIB_REPO clib
+          git -C clib checkout $env:CLIB_COMMIT
+          git -C clib submodule update --init --recursive
           "CommonLibSSEPath_NG_New=$((Get-Location).Path)\clib" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Configure
         shell: pwsh
         run: |
           cmake --preset release -DCompiledPluginsPath="$((Get-Location).Path)\compiled" 2>&1 | Tee-Object -FilePath configure.txt
+          exit $LASTEXITCODE
 
       - name: Build
         shell: pwsh
         run: |
-          cmake --build build/release --config Release 2>&1 | Tee-Object -FilePath build.txt
+          cmake --build build/release 2>&1 | Tee-Object -FilePath build.txt
+          exit $LASTEXITCODE
 
       - name: Collect logs
         if: always()
@@ -54,17 +89,17 @@ jobs:
           path: |
             configure.txt
             build.txt
-            build/release/**/*.log
+            build/release/vcpkg-manifest-install.log
+            build/release/vcpkg-bootstrap.log
 
       - name: Package DLL
         shell: pwsh
         run: |
-          $dll = Get-ChildItem -Path compiled, build -Recurse -Filter ValhallaCombat.dll | Select-Object -First 1
+          $dll = Get-ChildItem -Path compiled, build -Recurse -Filter ValhallaCombat.dll -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $dll) { Write-Error "ValhallaCombat.dll not found"; exit 1 }
-          New-Item -ItemType Directory -Force -Path out/SKSE/Plugins | Out-Null
-          Copy-Item $dll.FullName out/SKSE/Plugins/ValhallaCombat.dll
-          Compress-Archive -Path out/* -DestinationPath ValhallaCombat-exec-fix.zip -Force
-          Get-ChildItem out -Recurse | Select-Object FullName
+          New-Item -ItemType Directory -Force -Path out\SKSE\Plugins | Out-Null
+          Copy-Item $dll.FullName out\SKSE\Plugins\ValhallaCombat.dll
+          Compress-Archive -Path out\* -DestinationPath ValhallaCombat-exec-fix.zip -Force
 
       - name: Upload DLL
         uses: actions/upload-artifact@v4
