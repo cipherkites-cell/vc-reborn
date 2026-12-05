@@ -26,15 +26,43 @@ jobs:
       - name: Adapt source to CommonLibSSE-NG 17
         shell: pwsh
         run: |
-          # REX::EnumSet 在新版 commonlib-shared 里已改名为 REX::TEnumSet（参数形状完全相同）
+          # 1) REX::EnumSet 在新版 commonlib-shared 里改名为 REX::TEnumSet（参数形状相同）
           Get-ChildItem -Path src -Recurse -Include *.h,*.cpp | ForEach-Object {
             $c = Get-Content $_.FullName -Raw
             if ($c -match 'REX::EnumSet<') {
               ($c -replace 'REX::EnumSet<', 'REX::TEnumSet<') | Set-Content $_.FullName -Encoding utf8 -NoNewline
             }
           }
-          # 新版 CLIB 需要的 vcpkg 基线（directxtk / spdlog 等版本要求）
-          @'
+
+          # 2) CLIB 17 不再带 fmt：fmt::format -> std::format，并去掉 log 路径的 "sv" 后缀
+          Get-ChildItem -Path src -Recurse -Include *.h,*.cpp | ForEach-Object {
+            $c = Get-Content $_.FullName -Raw
+            if ($c -match 'fmt::format\(' -or $c.Contains('}.log"sv')) {
+              $c = $c.Replace('fmt::format(', 'std::format(').Replace('}.log"sv', '}.log"')
+              Set-Content $_.FullName -Value $c -Encoding utf8 -NoNewline
+            }
+          }
+
+          # 3) std-format 下 BSFixedString 没有 formatter，补一个到 PCH
+          $shim = @'
+
+          #include <format>
+
+          // CommonLibSSE-NG 17 / spdlog(std-format) 缺少 BSFixedString 的 std::formatter
+          template <>
+          struct std::formatter<RE::BSFixedString> : std::formatter<std::string_view>
+          {
+          	template <class FormatContext>
+          	auto format(const RE::BSFixedString& a_str, FormatContext& a_ctx) const
+          	{
+          		return std::formatter<std::string_view>::format(std::string_view{ a_str.c_str() }, a_ctx);
+          	}
+          };
+          '@
+          Add-Content -Path src/PCH.h -Value $shim -Encoding utf8
+
+          # 4) 新版 CLIB 需要的 vcpkg 基线
+          $vcpkgJson = @'
           {
             "name": "valhallacombat",
             "version": "1.0.2",
@@ -50,8 +78,8 @@ jobs:
               "rapidcsv"
             ]
           }
-          '@ | Set-Content vcpkg.json -Encoding utf8
-          Get-ChildItem -Path src -Recurse -Include *.h,*.cpp | Select-String -Pattern 'REX::TEnumSet<' | Select-Object -First 3
+          '@
+          $vcpkgJson | Set-Content vcpkg.json -Encoding utf8
 
       - name: Fetch vcpkg
         shell: pwsh
