@@ -16,6 +16,10 @@ public:
 	* */
 	void tryPcExecution();
 
+	/*按键入口：一次按键打开一个约 0.4 秒的"意图窗口"，
+	当帧先试一次，之后每帧重新判定目标并重试，直到真的播出处决动画。*/
+	void requestPcExecution();
+
 	/// Queue an execution idle
 	void queueExecutionIdle(RE::Actor* a_executor, RE::Actor* a_victim, RE::TESIdleForm* a_executionIdle);
 

@@ -227,6 +227,9 @@ public:
 	//checks if the actor can be executed or not
 	bool isEligibleForExecution(RE::Actor* a_actor);
 
+	/*玩家按键处决用的资格判定：除血量门槛以外，与 isEligibleForExecution 一致。*/
+	bool isEligibleForKeyExecution(RE::Actor* a_actor);
+
 	void onActorDeath(RE::Actor* a_actor);
 
 };
