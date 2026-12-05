@@ -48,6 +48,9 @@ jobs:
 
           #include <format>
 
+          // CLIB 17 不再带 fmt，源码里残留的 FMT_STRING 只是编译期格式检查，等价于直接给字符串
+          #define FMT_STRING(_s) _s
+
           // CommonLibSSE-NG 17 / spdlog(std-format) 缺少 BSFixedString 的 std::formatter
           template <>
           struct std::formatter<RE::BSFixedString> : std::formatter<std::string_view>
