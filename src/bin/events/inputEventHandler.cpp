@@ -37,7 +37,7 @@ EventResult inputEventHandler::ProcessEvent(RE::InputEvent* const* a_event, RE::
 			}
 			if (key == settings::uExecutionKey) {
 				if (button->IsDown()) {
-					executionHandler::GetSingleton()->tryPcExecution();
+					executionHandler::GetSingleton()->requestPcExecution();
 				}
 				break;
 			}
