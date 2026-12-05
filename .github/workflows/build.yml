@@ -103,6 +103,8 @@ jobs:
       - name: Configure
         shell: pwsh
         run: |
+          # CMakeLists 的 POST_BUILD 会往 ${CompiledPluginsPath}/SKSE/Plugins/ 复制 DLL，目录必须先建好
+          New-Item -ItemType Directory -Force -Path compiled\SKSE\Plugins | Out-Null
           cmake --preset release -DCompiledPluginsPath="$((Get-Location).Path)\compiled" 2>&1 | Tee-Object -FilePath configure.txt
           exit $LASTEXITCODE
 
